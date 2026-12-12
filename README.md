@@ -11,10 +11,9 @@ A zero-cost coding assistant designed for a **16GB Apple Silicon Mac**:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
 ```
 
-Set at least one provider:
+Set at least one provider (in `.env` or your shell):
 - **Groq (free tier)**: `export GROQ_API_KEY="your_key"`
 - **Gemini (free tier)**: `export GEMINI_API_KEY="your_key"`
 - **Local Ollama**: install from `ollama.com`, then `ollama pull llama3.1:8b`

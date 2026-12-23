@@ -14,6 +14,7 @@ __all__ = [
     "TextChunk",
     "answer_with_local_rag",
     "chunk_text",
+    "delete_pdf",
     "format_context",
     "ingest_pdfs",
     "search_docs",
@@ -29,7 +30,7 @@ def __getattr__(name: str) -> Any:
         from rag import embeddings
 
         return getattr(embeddings, name)
-    if name in {"COLLECTION_NAME", "DEFAULT_CHROMA_DIR", "DEFAULT_PDF_DIR", "ingest_pdfs"}:
+    if name in {"COLLECTION_NAME", "DEFAULT_CHROMA_DIR", "DEFAULT_PDF_DIR", "delete_pdf", "ingest_pdfs"}:
         from rag import ingest
 
         return getattr(ingest, name)

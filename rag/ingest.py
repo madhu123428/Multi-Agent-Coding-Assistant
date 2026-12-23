@@ -99,6 +99,35 @@ def ingest_pdfs(
     }
 
 
+def delete_pdf(
+    filename: str,
+    pdf_dir: Path | str = DEFAULT_PDF_DIR,
+    db_dir: Path | str = DEFAULT_CHROMA_DIR,
+) -> dict[str, str]:
+    """Delete a PDF from pdf_dir and remove its indexed chunks from Chroma."""
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename or not safe_name.lower().endswith(".pdf"):
+        raise ValueError("Invalid PDF filename")
+
+    pdf_root = Path(pdf_dir)
+    target = pdf_root / safe_name
+    if not target.is_file():
+        raise FileNotFoundError(f"PDF not found: {safe_name}")
+
+    target.unlink()
+
+    db_root = Path(db_dir)
+    if db_root.exists():
+        client = chromadb.PersistentClient(path=str(db_root))
+        try:
+            collection = client.get_collection(name=COLLECTION_NAME)
+            collection.delete(where={"source": safe_name})
+        except Exception:
+            pass
+
+    return {"deleted": safe_name}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ingest PDFs into local Chroma vector DB")
     parser.add_argument("--pdf-dir", default=str(DEFAULT_PDF_DIR))

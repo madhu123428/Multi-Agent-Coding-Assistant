@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -42,14 +42,21 @@ def _route_after_review(state: AssistantState) -> str:
     return "coder"
 
 
+def _emit(on_event: Callable[[dict[str, Any]], None] | None, event: dict[str, Any]) -> None:
+    if on_event is not None:
+        on_event(event)
+
+
 def build_workflow(
     mcp_client: MCPClientManager,
     providers: AgentProviders = AgentProviders(),
     verbose: bool = True,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> Any:
     """Compile a LangGraph workflow connected to the active MCPClientManager."""
 
     async def planner_node(state: AssistantState) -> dict[str, Any]:
+        _emit(on_event, {"type": "status", "stage": "planner", "provider": providers.planner})
         workspace_listing = await mcp_client.call_tool("list_files", {"path": "."})
         available_docs = "(RAG disabled)"
         if "list_company_docs" in mcp_client.tool_names():
@@ -66,6 +73,16 @@ def build_workflow(
             print(f"[planner] ({providers.planner}) goal={plan.goal} needs_docs={plan.needs_docs}")
             for step in plan.steps:
                 print(f"  {step.id}. [{step.agent}] {step.instruction}")
+        _emit(
+            on_event,
+            {
+                "type": "plan",
+                "provider": providers.planner,
+                "goal": plan.goal,
+                "needs_docs": plan.needs_docs,
+                "steps": [s.model_dump() for s in plan.steps],
+            },
+        )
 
         return {
             "plan": plan.model_dump(),
@@ -81,8 +98,10 @@ def build_workflow(
             notes = "No internal docs lookup needed."
             if verbose:
                 print(f"[docs] skipped ({notes})")
+            _emit(on_event, {"type": "docs", "skipped": True, "notes": notes})
             return {"docs_notes": notes, "trace": [*state["trace"], "docs: skipped"]}
 
+        _emit(on_event, {"type": "status", "stage": "docs", "provider": providers.docs})
         instructions = docs_steps or [f"Search company docs for rules relevant to: {state['task']}"]
         notes = await run_docs_agent(
             task=state["task"],
@@ -90,13 +109,17 @@ def build_workflow(
             mcp_client=mcp_client,
             provider=providers.docs,
             verbose=verbose,
+            on_event=on_event,
         )
+        _emit(on_event, {"type": "docs", "skipped": False, "provider": providers.docs, "notes": notes})
         return {"docs_notes": notes, "trace": [*state["trace"], f"docs({providers.docs})"]}
 
     async def coder_node(state: AssistantState) -> dict[str, Any]:
         plan = state["plan"] or {}
         coder_steps = [s["instruction"] for s in plan.get("steps", []) if s.get("agent") == "coder"]
         instructions = coder_steps or [state["task"]]
+        attempt = state["retries"] + 1
+        _emit(on_event, {"type": "status", "stage": "coder", "provider": providers.coder, "attempt": attempt})
 
         summary = await run_coder_agent(
             task=state["task"],
@@ -106,14 +129,16 @@ def build_workflow(
             mcp_client=mcp_client,
             provider=providers.coder,
             verbose=verbose,
+            on_event=on_event,
         )
-        attempt = state["retries"] + 1
+        _emit(on_event, {"type": "coder", "provider": providers.coder, "attempt": attempt, "summary": summary})
         return {
             "coder_summary": summary,
             "trace": [*state["trace"], f"coder({providers.coder}) attempt={attempt}"],
         }
 
     async def reviewer_node(state: AssistantState) -> dict[str, Any]:
+        _emit(on_event, {"type": "status", "stage": "reviewer", "provider": providers.reviewer})
         plan = state["plan"] or {}
         verdict = await run_reviewer(
             task=state["task"],
@@ -132,6 +157,17 @@ def build_workflow(
         if verdict.issues:
             feedback += "\nIssues:\n" + "\n".join(f"- {issue}" for issue in verdict.issues)
 
+        _emit(
+            on_event,
+            {
+                "type": "review",
+                "provider": providers.reviewer,
+                "approved": verdict.approved,
+                "feedback": verdict.feedback,
+                "issues": verdict.issues,
+                "retries": next_retries,
+            },
+        )
         return {
             "approved": verdict.approved,
             "review_feedback": feedback,
@@ -155,7 +191,17 @@ def build_workflow(
         parts.append(f"Implementation Summary:\n{state['coder_summary']}")
         parts.append(f"Review:\n{state['review_feedback']}")
         parts.append("Trace: " + " -> ".join(state["trace"]))
-        return {"final_answer": "\n\n".join(parts)}
+        final_answer = "\n\n".join(parts)
+        _emit(
+            on_event,
+            {
+                "type": "final",
+                "approved": state["approved"],
+                "final_answer": final_answer,
+                "trace": state["trace"],
+            },
+        )
+        return {"final_answer": final_answer}
 
     graph = StateGraph(AssistantState)
     graph.add_node("planner", planner_node)
@@ -186,16 +232,31 @@ async def run_multi_agent(
     include_rag: bool = True,
     max_retries: int = 2,
     verbose: bool = True,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    approval_fn: Callable[[str, dict[str, Any]], bool] | None = None,
+    pdf_dir: Path | str | None = None,
+    db_dir: Path | str | None = None,
 ) -> AssistantState:
     """Run the full Phase 5 LangGraph multi-agent workflow over stdio MCP servers."""
     use_sandbox = DockerSandbox.is_docker_available() if sandbox is None else sandbox
-    specs = build_default_mcp_specs(
-        workspace_dir=workspace_dir,
-        enable_sandbox=use_sandbox,
-        include_rag=include_rag,
-    )
-    async with MCPClientManager(specs, auto_approve=auto_approve) as mcp_client:
-        workflow = build_workflow(mcp_client=mcp_client, providers=providers, verbose=verbose)
+    spec_kwargs: dict[str, Any] = {
+        "workspace_dir": workspace_dir,
+        "enable_sandbox": use_sandbox,
+        "include_rag": include_rag,
+    }
+    if pdf_dir is not None:
+        spec_kwargs["pdf_dir"] = pdf_dir
+    if db_dir is not None:
+        spec_kwargs["db_dir"] = db_dir
+
+    specs = build_default_mcp_specs(**spec_kwargs)
+    async with MCPClientManager(specs, auto_approve=auto_approve, approval_fn=approval_fn) as mcp_client:
+        workflow = build_workflow(
+            mcp_client=mcp_client,
+            providers=providers,
+            verbose=verbose,
+            on_event=on_event,
+        )
         initial_state: AssistantState = {
             "task": task,
             "plan": None,

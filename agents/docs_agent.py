@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from agent import _run_loop_async
 from agents.schemas import filter_tool_schemas
@@ -25,6 +25,7 @@ async def run_docs_agent(
     model: str | None = None,
     max_steps: int = 5,
     verbose: bool = True,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     """Run the Docs/RAG worker with only RAG MCP tools."""
     schemas = filter_tool_schemas(mcp_client.schemas(), DOCS_TOOLS)
@@ -47,4 +48,5 @@ async def run_docs_agent(
         verbose=verbose,
         label="[docs-agent]",
         system_prompt=DOCS_SYSTEM_PROMPT,
+        on_event=on_event,
     )

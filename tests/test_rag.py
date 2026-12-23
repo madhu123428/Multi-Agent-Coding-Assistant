@@ -33,7 +33,7 @@ class IngestAndRetrieveTests(unittest.TestCase):
     def test_ingest_pdf_and_retrieve_with_citations(self) -> None:
         import pymupdf
 
-        from rag.ingest import ingest_pdfs
+        from rag.ingest import delete_pdf, ingest_pdfs
         from rag.retriever import format_context, search_docs
 
         class FakeEmbedder:
@@ -85,6 +85,14 @@ class IngestAndRetrieveTests(unittest.TestCase):
             self.assertEqual(hits[0].source, "policy.pdf")
             self.assertEqual(hits[0].page, 1)
             self.assertIn("[policy.pdf p.1]", format_context(hits))
+
+            deleted = delete_pdf("policy.pdf", pdf_dir=pdf_dir, db_dir=db_dir)
+            self.assertEqual(deleted, {"deleted": "policy.pdf"})
+            self.assertFalse((pdf_dir / "policy.pdf").exists())
+            self.assertEqual(
+                search_docs("What is the API rate limit?", top_k=1, db_dir=db_dir, embedder=FakeEmbedder()),
+                [],
+            )
 
 
 if __name__ == "__main__":

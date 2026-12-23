@@ -105,5 +105,14 @@ python agent.py --provider groq --mcp --sandbox --auto-approve --task "Check cod
 - **Reviewer** (`ollama` default) → Pydantic `ReviewVerdict`, looping back to Coder up to `--max-retries`
 
 ```bash
-python app.py --sandbox --auto-approve --task "Write rate_limiter.py following our API rate limit policy and add pytest tests."
+python app.py --workspace-dir /path/to/your/project --sandbox --auto-approve --task "Write rate_limiter.py following our API rate limit policy and add pytest tests."
+```
+
+## Web UI (FastAPI + Live SSE)
+
+Start the local browser UI to run multi-agent tasks against any project folder with live trace streaming, interactive Docker command approval, a workspace file viewer, and a local PDF knowledge-base manager:
+
+```bash
+python -m ui.server --port 8008
+# Open http://127.0.0.1:8008 in your browser
 ```

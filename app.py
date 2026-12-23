@@ -8,11 +8,17 @@ import asyncio
 from agents import AgentProviders
 from graph import run_multi_agent
 from llm.client import PROVIDERS
+from tools.workspace import DEFAULT_WORKSPACE
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Multi-agent coding assistant (Phase 5 LangGraph)")
     parser.add_argument("--task", default=None, help="Coding task to plan, implement, and review.")
+    parser.add_argument(
+        "--workspace-dir",
+        default=str(DEFAULT_WORKSPACE),
+        help="Target project folder to inspect, edit, and mount into Docker.",
+    )
     parser.add_argument("--planner-provider", choices=sorted(PROVIDERS), default="groq")
     parser.add_argument("--docs-provider", choices=sorted(PROVIDERS), default="ollama")
     parser.add_argument("--coder-provider", choices=sorted(PROVIDERS), default="gemini")
@@ -39,6 +45,7 @@ def main() -> None:
         run_multi_agent(
             task=task,
             providers=providers,
+            workspace_dir=args.workspace_dir,
             sandbox=args.sandbox,
             auto_approve=args.auto_approve,
             include_rag=not args.no_rag,

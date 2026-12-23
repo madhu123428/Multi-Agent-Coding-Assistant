@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Agent Coding Assistant</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: #111827;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 1.05rem; font-weight: 600; }
+    .pill {
+      font-size: 0.75rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+    }
+    .pill.ok { color: #86efac; border-color: #166534; background: #052e16; }
+    .pill.warn { color: #fde68a; border-color: #854d0e; background: #422006; }
+    .tabs { display: flex; gap: 8px; }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    main { max-width: 1380px; margin: 0 auto; padding: 20px 24px; }
+    .hidden { display: none !important; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #f8fafc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    textarea, input[type="text"], input[type="number"], select {
+      width: 100%;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    textarea { min-height: 88px; resize: vertical; }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 12px;
+    }
+    @media (max-width: 720px) { .controls-grid { grid-template-columns: repeat(2, 1fr); } }
+    .field label {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .toggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      padding: 9px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.82rem;
+    }
+    button.approve { background: var(--ok); color: #052e16; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button.reject { background: var(--err); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    .examples { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .example-chip {
+      font-size: 0.76rem;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .example-chip:hover { color: var(--text); border-color: var(--accent); }
+    .stages { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .stage {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .stage.active { border-color: var(--accent); color: var(--accent); }
+    .stage.done { border-color: #166534; color: #86efac; background: #052e16; }
+    .approval-box {
+      border: 1px solid var(--warn);
+      background: #422006;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .approval-box code {
+      display: block;
+      margin: 8px 0;
+      padding: 8px;
+      background: #0b1220;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: #fde68a;
+      white-space: pre-wrap;
+    }
+    .log-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+    .log-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+    }
+    .log-item .meta {
+      font-size: 0.74rem;
+      color: var(--accent);
+      font-family: var(--mono);
+      margin-bottom: 4px;
+    }
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: #cbd5e1;
+    }
+    .file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 210px;
+      overflow-y: auto;
+      margin-bottom: 12px;
+    }
+    .file-item {
+      text-align: left;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .file-item.active { border-color: var(--accent); color: var(--accent); }
+    .file-viewer {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 240px;
+      max-height: 420px;
+      overflow: auto;
+    }
+    .source-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-top: 8px;
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Multi-Agent Coding Assistant</h1>
+      <span id="docker-badge" class="pill">Checking Docker...</span>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="studio">Agent Studio</button>
+      <button class="tab-btn" data-tab="docs">Knowledge Base (PDFs)</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- AGENT STUDIO TAB -->
+    <section id="tab-studio" class="grid">
+      <div>
+        <div class="card">
+          <h2>Run Multi-Agent Task</h2>
+          <textarea id="task-input" placeholder="Describe the coding task (e.g. Implement a health check endpoint following our architecture overview and add pytest tests)..."></textarea>
+          <div class="examples">
+            <span class="example-chip" data-prompt="Write a sliding-window rate limiter in rate_limiter.py matching our company API rate limit policy, add pytest tests, and run pytest -v.">Rate limiter + policy + pytest</span>
+            <span class="example-chip" data-prompt="Create an observability helper in logging_utils.py following our architecture overview (JSON logs + X-Request-ID), add tests, and run pytest -v.">Architecture logging helper</span>
+            <span class="example-chip" data-prompt="Inspect workspace files and summarize what each Python module does.">Summarize workspace</span>
+          </div>
+
+          <div class="controls-grid">
+            <div class="field"><label>Planner</label><select id="planner-provider"></select></div>
+            <div class="field"><label>Docs (RAG)</label><select id="docs-provider"></select></div>
+            <div class="field"><label>Coder</label><select id="coder-provider"></select></div>
+            <div class="field"><label>Reviewer</label><select id="reviewer-provider"></select></div>
+          </div>
+
+          <div class="toggles">
+            <label><input type="checkbox" id="opt-sandbox" checked /> Docker Sandbox</label>
+            <label><input type="checkbox" id="opt-rag" checked /> Include Company RAG</label>
+            <label><input type="checkbox" id="opt-auto-approve" /> Auto-approve Commands</label>
+            <label>Max Retries: <input type="number" id="opt-retries" value="2" min="0" max="5" style="width:64px;padding:4px 8px;" /></label>
+          </div>
+
+          <div class="actions">
+            <button id="run-btn" class="primary">Run Multi-Agent Task</button>
+            <span id="run-status" class="pill">Idle</span>
+          </div>
+        </div>
+
+        <div id="approval-box" class="approval-box hidden">
+          <strong>Sandbox Command Approval Required</strong>
+          <code id="approval-cmd"></code>
+          <div style="display:flex;gap:8px;">
+            <button id="approve-yes" class="approve">Approve &amp; Run</button>
+            <button id="approve-no" class="reject">Reject</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Execution Trace</h2>
+          <div class="stages">
+            <span id="stage-planner" class="stage">1. Planner</span>
+            <span id="stage-docs" class="stage">2. Docs / RAG</span>
+            <span id="stage-coder" class="stage">3. Coder</span>
+            <span id="stage-reviewer" class="stage">4. Reviewer</span>
+          </div>
+          <div id="event-log" class="log-list">
+            <div class="log-item"><pre>Ready. Enter a task above to launch Planner → Docs → Coder → Reviewer.</pre></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>
+            Project Workspace
+            <button id="refresh-files" class="secondary">Refresh</button>
+          </h2>
+          <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+            <input type="text" id="workspace-path-input" placeholder="/Users/.../your-project" style="flex:1;min-width:180px;font-family:var(--mono);font-size:0.8rem;" />
+            <button id="set-workspace-btn" class="secondary">Set</button>
+            <button id="browse-dirs-btn" class="secondary">Browse</button>
+            <button id="reset-workspace-btn" class="secondary">Default</button>
+          </div>
+          <div id="workspace-status" class="pill" style="margin-bottom:10px;display:inline-block;"></div>
+          <div id="dir-browser" class="card hidden" style="padding:10px;margin-bottom:10px;background:var(--panel-2);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+              <span id="dir-current" style="font-family:var(--mono);font-size:0.75rem;color:var(--accent);"></span>
+              <div style="display:flex;gap:6px;">
+                <button id="dir-up-btn" class="secondary">Up</button>
+                <button id="dir-use-btn" class="primary" style="padding:5px 10px;font-size:0.78rem;">Use This Folder</button>
+              </div>
+            </div>
+            <div id="dir-list" class="file-list" style="max-height:150px;margin-bottom:0;"></div>
+          </div>
+          <div id="file-list" class="file-list"></div>
+          <div class="file-viewer">
+            <pre id="file-content">Select a file from the workspace to inspect its contents.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KNOWLEDGE BASE TAB -->
+    <section id="tab-docs" class="grid hidden">
+      <div>
+        <div class="card">
+          <h2>Upload &amp; Index Internal PDFs (Local Only)</h2>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+            <input type="file" id="pdf-upload-input" accept=".pdf" />
+            <button id="upload-pdf-btn" class="secondary">Upload PDF</button>
+            <button id="ingest-btn" class="primary">Re-index PDFs</button>
+          </div>
+          <div id="ingest-status" class="pill">Index ready</div>
+          <div id="pdf-list" class="file-list" style="margin-top:12px;"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>Ask Company Docs Locally (Ollama Only)</h2>
+          <div style="display:flex;gap:8px;margin-bottom:12px;">
+            <input type="text" id="rag-query" placeholder="e.g. What is the API rate limit for authenticated users?" />
+            <button id="rag-ask-btn" class="primary">Ask</button>
+          </div>
+          <div id="rag-answer-box" class="file-viewer">
+            <pre id="rag-answer">Answers and [filename p.N] citations stay 100% local on Ollama.</pre>
+          </div>
+          <div id="rag-sources"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentRunId = null;
+    let activeStream = null;
+    let selectedFile = null;
+
+    // Tab navigation
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        document.getElementById("tab-studio").classList.toggle("hidden", tab !== "studio");
+        document.getElementById("tab-docs").classList.toggle("hidden", tab !== "docs");
+      });
+    });
+
+    // Example prompt chips
+    document.querySelectorAll(".example-chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        document.getElementById("task-input").value = chip.dataset.prompt;
+      });
+    });
+
+    function appendLog(title, body) {
+      const log = document.getElementById("event-log");
+      const item = document.createElement("div");
+      item.className = "log-item";
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = title;
+      const pre = document.createElement("pre");
+      pre.textContent = body;
+      item.appendChild(meta);
+      item.appendChild(pre);
+      log.appendChild(item);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function setStage(stage, state) {
+      const el = document.getElementById("stage-" + stage);
+      if (!el) return;
+      el.classList.remove("active", "done");
+      if (state) el.classList.add(state);
+    }
+
+    async function loadConfig() {
+      const res = await fetch("/api/config");
+      const cfg = await res.json();
+      const badge = document.getElementById("docker-badge");
+      badge.textContent = cfg.docker_available ? "Docker Sandbox Ready" : "Docker Not Detected";
+      badge.className = "pill " + (cfg.docker_available ? "ok" : "warn");
+      document.getElementById("opt-sandbox").checked = cfg.docker_available;
+
+      const map = {
+        "planner-provider": cfg.defaults.planner_provider,
+        "docs-provider": cfg.defaults.docs_provider,
+        "coder-provider": cfg.defaults.coder_provider,
+        "reviewer-provider": cfg.defaults.reviewer_provider,
+      };
+      for (const [id, defVal] of Object.entries(map)) {
+        const sel = document.getElementById(id);
+        sel.innerHTML = "";
+        for (const p of cfg.providers) {
+          const opt = document.createElement("option");
+          opt.value = p;
+          opt.textContent = p;
+          if (p === defVal) opt.selected = true;
+          sel.appendChild(opt);
+        }
+      }
+    }
+
+    let defaultWorkspace = null;
+    let currentBrowsePath = null;
+
+    async function refreshWorkspace() {
+      const res = await fetch("/api/workspace");
+      const data = await res.json();
+      defaultWorkspace = data.default_workspace;
+      document.getElementById("workspace-path-input").value = data.workspace_dir;
+      const wsStatus = document.getElementById("workspace-status");
+      wsStatus.textContent = data.workspace_dir === defaultWorkspace ? "Using default workspace/" : "Custom project folder active";
+      wsStatus.className = "pill " + (data.workspace_dir === defaultWorkspace ? "" : "ok");
+
+      const list = document.getElementById("file-list");
+      list.innerHTML = "";
+      if (!data.files.length) {
+        list.innerHTML = '<div class="pill">(workspace empty)</div>';
+        return;
+      }
+      for (const path of data.files) {
+        const btn = document.createElement("button");
+        btn.className = "file-item" + (path === selectedFile ? " active" : "");
+        btn.textContent = path;
+        btn.onclick = () => openFile(path);
+        list.appendChild(btn);
+      }
+    }
+
+    async function selectWorkspacePath(path) {
+      const wsStatus = document.getElementById("workspace-status");
+      const res = await fetch("/api/workspace/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        wsStatus.textContent = data.detail || "Invalid folder";
+        wsStatus.className = "pill warn";
+        return;
+      }
+      selectedFile = null;
+      document.getElementById("file-content").textContent = "Select a file from the workspace to inspect its contents.";
+      document.getElementById("dir-browser").classList.add("hidden");
+      await refreshWorkspace();
+    }
+
+    async function loadDirBrowser(path) {
+      const url = path ? "/api/workspace/dirs?path=" + encodeURIComponent(path) : "/api/workspace/dirs";
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) return;
+      currentBrowsePath = data.current;
+      document.getElementById("dir-current").textContent = data.current;
+      const upBtn = document.getElementById("dir-up-btn");
+      upBtn.disabled = !data.parent;
+      upBtn.onclick = () => data.parent && loadDirBrowser(data.parent);
+      document.getElementById("dir-use-btn").onclick = () => selectWorkspacePath(data.current);
+
+      const list = document.getElementById("dir-list");
+      list.innerHTML = "";
+      for (const dir of data.dirs) {
+        const btn = document.createElement("button");
+        btn.className = "file-item";
+        btn.textContent = dir.name + "/";
+        btn.onclick = () => loadDirBrowser(dir.path);
+        list.appendChild(btn);
+      }
+    }
+
+    document.getElementById("set-workspace-btn").onclick = () => {
+      const val = document.getElementById("workspace-path-input").value.trim();
+      if (val) selectWorkspacePath(val);
+    };
+    document.getElementById("reset-workspace-btn").onclick = () => {
+      if (defaultWorkspace) selectWorkspacePath(defaultWorkspace);
+    };
+    document.getElementById("browse-dirs-btn").onclick = () => {
+      const box = document.getElementById("dir-browser");
+      const opening = box.classList.contains("hidden");
+      box.classList.toggle("hidden");
+      if (opening) {
+        const cur = document.getElementById("workspace-path-input").value.trim();
+        loadDirBrowser(cur || null);
+      }
+    };
+
+    async function openFile(path) {
+      selectedFile = path;
+      await refreshWorkspace();
+      const res = await fetch("/api/workspace/file?path=" + encodeURIComponent(path));
+      const data = await res.json();
+      document.getElementById("file-content").textContent = res.ok ? data.content : (data.detail || "Error reading file");
+    }
+
+    async function refreshPdfs() {
+      const res = await fetch("/api/pdfs");
+      const data = await res.json();
+      const list = document.getElementById("pdf-list");
+      list.innerHTML = "";
+      if (!data.pdfs.length) {
+        list.innerHTML = '<div class="pill">(no PDFs in data/pdfs/)</div>';
+        return;
+      }
+      for (const pdf of data.pdfs) {
+        const row = document.createElement("div");
+        row.className = "file-item";
+        row.style.display = "flex";
+        row.style.justifyContent = "space-between";
+        row.style.alignItems = "center";
+        row.style.gap = "8px";
+
+        const label = document.createElement("span");
+        label.textContent = `${pdf.name} (${pdf.size_kb} KB)`;
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "secondary";
+        delBtn.textContent = "Delete";
+        delBtn.style.padding = "3px 8px";
+        delBtn.style.color = "#fca5a5";
+        delBtn.onclick = async () => {
+          if (!confirm(`Remove '${pdf.name}' and its indexed chunks?`)) return;
+          const delRes = await fetch(`/api/pdfs/${encodeURIComponent(pdf.name)}`, { method: "DELETE" });
+          const delData = await delRes.json();
+          const status = document.getElementById("ingest-status");
+          status.textContent = delRes.ok ? `Removed ${delData.deleted}` : (delData.detail || "Delete failed");
+          status.className = "pill " + (delRes.ok ? "ok" : "warn");
+          await refreshPdfs();
+        };
+
+        row.appendChild(label);
+        row.appendChild(delBtn);
+        list.appendChild(row);
+      }
+    }
+
+    async function sendApproval(approved) {
+      if (!currentRunId) return;
+      document.getElementById("approval-box").classList.add("hidden");
+      await fetch(`/api/runs/${currentRunId}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved }),
+      });
+    }
+
+    document.getElementById("approve-yes").onclick = () => sendApproval(true);
+    document.getElementById("approve-no").onclick = () => sendApproval(false);
+    document.getElementById("refresh-files").onclick = refreshWorkspace;
+
+    document.getElementById("run-btn").onclick = async () => {
+      const task = document.getElementById("task-input").value.trim();
+      if (!task) return;
+
+      if (activeStream) activeStream.close();
+      document.getElementById("event-log").innerHTML = "";
+      document.getElementById("approval-box").classList.add("hidden");
+      ["planner", "docs", "coder", "reviewer"].forEach(s => setStage(s, ""));
+      const runBtn = document.getElementById("run-btn");
+      const status = document.getElementById("run-status");
+      runBtn.disabled = true;
+      status.textContent = "Running...";
+      status.className = "pill warn";
+
+      const payload = {
+        task,
+        planner_provider: document.getElementById("planner-provider").value,
+        docs_provider: document.getElementById("docs-provider").value,
+        coder_provider: document.getElementById("coder-provider").value,
+        reviewer_provider: document.getElementById("reviewer-provider").value,
+        sandbox: document.getElementById("opt-sandbox").checked,
+        include_rag: document.getElementById("opt-rag").checked,
+        auto_approve: document.getElementById("opt-auto-approve").checked,
+        max_retries: Number(document.getElementById("opt-retries").value || 2),
+        workspace_dir: document.getElementById("workspace-path-input").value.trim() || null,
+      };
+
+      const res = await fetch("/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        appendLog("Error", err.detail || "Failed to start run");
+        runBtn.disabled = false;
+        status.textContent = "Error";
+        return;
+      }
+      const { run_id } = await res.json();
+      currentRunId = run_id;
+
+      activeStream = new EventSource(`/api/runs/${run_id}/events`);
+      activeStream.onmessage = (ev) => {
+        const data = JSON.parse(ev.data);
+        if (data.type === "status") {
+          setStage(data.stage, "active");
+        } else if (data.type === "plan") {
+          setStage("planner", "done");
+          const lines = data.steps.map(s => `${s.id}. [${s.agent}] ${s.instruction}`).join("\n");
+          appendLog(`Planner (${data.provider})`, `Goal: ${data.goal}\nNeeds Docs: ${data.needs_docs}\n\n${lines}`);
+        } else if (data.type === "docs") {
+          setStage("docs", "done");
+          appendLog(data.skipped ? "Docs (skipped)" : `Docs (${data.provider})`, data.notes);
+        } else if (data.type === "tool_call") {
+          appendLog(`${data.agent} step ${data.step}: ${data.tool}`, JSON.stringify(data.arguments, null, 2));
+        } else if (data.type === "tool_result") {
+          appendLog(`${data.agent} result (${data.tool})`, data.result);
+          if (data.tool === "write_file") refreshWorkspace();
+        } else if (data.type === "approval_required") {
+          document.getElementById("approval-cmd").textContent = `${data.tool}(${JSON.stringify(data.arguments)})`;
+          document.getElementById("approval-box").classList.remove("hidden");
+        } else if (data.type === "coder") {
+          setStage("coder", "done");
+          appendLog(`Coder (${data.provider}) attempt ${data.attempt}`, data.summary);
+          refreshWorkspace();
+        } else if (data.type === "review") {
+          setStage("reviewer", data.approved ? "done" : "active");
+          const issues = data.issues && data.issues.length ? "\nIssues:\n- " + data.issues.join("\n- ") : "";
+          appendLog(`Reviewer (${data.provider}) — ${data.approved ? "APPROVED" : "REJECTED"}`, data.feedback + issues);
+        } else if (data.type === "final") {
+          appendLog("Final Result", data.final_answer);
+          status.textContent = data.approved ? "Approved" : "Stopped";
+          status.className = "pill " + (data.approved ? "ok" : "warn");
+          refreshWorkspace();
+        } else if (data.type === "error") {
+          appendLog("Workflow Error", data.message);
+          status.textContent = "Failed";
+          status.className = "pill warn";
+        }
+      };
+      activeStream.addEventListener("end", () => {
+        activeStream.close();
+        runBtn.disabled = false;
+        refreshWorkspace();
+      });
+    };
+
+    async function uploadPendingPdf() {
+      const input = document.getElementById("pdf-upload-input");
+      if (!input.files.length) return true;
+      const status = document.getElementById("ingest-status");
+      status.textContent = `Uploading ${input.files[0].name}...`;
+      const form = new FormData();
+      form.append("file", input.files[0]);
+      const res = await fetch("/api/pdfs/upload", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        status.textContent = data.detail || "Upload failed";
+        status.className = "pill warn";
+        return false;
+      }
+      input.value = "";
+      await refreshPdfs();
+      return true;
+    }
+
+    async function reindexPdfs() {
+      const status = document.getElementById("ingest-status");
+      const uploaded = await uploadPendingPdf();
+      if (!uploaded) return;
+      status.textContent = "Indexing PDFs locally...";
+      status.className = "pill warn";
+      const res = await fetch("/api/rag/ingest", { method: "POST" });
+      const data = await res.json();
+      status.textContent = res.ok
+        ? `Indexed ${data.chunks} chunks across ${data.pages} pages (${data.files} PDFs)`
+        : (data.detail || "Ingest failed");
+      status.className = "pill " + (res.ok ? "ok" : "warn");
+    }
+
+    document.getElementById("upload-pdf-btn").onclick = reindexPdfs;
+    document.getElementById("ingest-btn").onclick = reindexPdfs;
+
+    document.getElementById("rag-ask-btn").onclick = async () => {
+      const query = document.getElementById("rag-query").value.trim();
+      if (!query) return;
+      document.getElementById("rag-answer").textContent = "Querying local Chroma + Ollama...";
+      document.getElementById("rag-sources").innerHTML = "";
+      const res = await fetch("/api/rag/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, top_k: 5 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById("rag-answer").textContent = data.detail || "RAG query failed";
+        return;
+      }
+      document.getElementById("rag-answer").textContent = data.answer;
+      const sourcesDiv = document.getElementById("rag-sources");
+      for (const s of data.sources) {
+        const card = document.createElement("div");
+        card.className = "source-card";
+        const strong = document.createElement("strong");
+        strong.textContent = s.citation + " ";
+        const dist = document.createElement("span");
+        dist.className = "pill";
+        dist.textContent = `distance=${s.distance}`;
+        const pre = document.createElement("pre");
+        pre.style.marginTop = "6px";
+        pre.textContent = s.text;
+        card.appendChild(strong);
+        card.appendChild(dist);
+        card.appendChild(pre);
+        sourcesDiv.appendChild(card);
+      }
+    };
+
+    loadConfig();
+    refreshWorkspace();
+    refreshPdfs();
+  </script>
+</body>
+</html>

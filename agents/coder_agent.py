@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+
 from agent import _run_loop_async
 from agents.schemas import filter_tool_schemas
 from tools.mcp_client import MCPClientManager
@@ -23,10 +25,11 @@ async def run_coder_agent(
     docs_notes: str,
     review_feedback: str,
     mcp_client: MCPClientManager,
-    provider: str = "groq",
+    provider: str = "gemini",
     model: str | None = None,
-    max_steps: int = 10,
+    max_steps: int = 14,
     verbose: bool = True,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     """Run the Coder worker with only workspace/sandbox MCP tools."""
     schemas = filter_tool_schemas(mcp_client.schemas(), CODER_TOOLS)
@@ -51,4 +54,5 @@ async def run_coder_agent(
         verbose=verbose,
         label="[coder-agent]",
         system_prompt=CODER_SYSTEM_PROMPT,
+        on_event=on_event,
     )

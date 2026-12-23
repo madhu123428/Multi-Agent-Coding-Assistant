@@ -62,6 +62,11 @@ def _parse_tool_args(raw_args: str | None) -> dict[str, Any]:
     return args
 
 
+def _emit(on_event: Callable[[dict[str, Any]], None] | None, event: dict[str, Any]) -> None:
+    if on_event is not None:
+        on_event(event)
+
+
 async def _run_loop_async(
     task: str,
     provider: str | None,
@@ -72,12 +77,14 @@ async def _run_loop_async(
     verbose: bool,
     label: str,
     system_prompt: str = SYSTEM_PROMPT,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     """Shared bounded tool-calling loop used by both direct and MCP execution modes."""
     client, cfg, chosen_model = create_client(provider=provider, model=model)
     if verbose:
         mode = "local" if cfg.is_local else "free-api"
         print(f"[agent] provider={cfg.name} ({mode}) model={chosen_model} {label}")
+    _emit(on_event, {"type": "agent_start", "agent": label, "provider": cfg.name, "model": chosen_model})
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
@@ -93,6 +100,7 @@ async def _run_loop_async(
                 tool_parse_retries += 1
                 if verbose:
                     print(f"[step {step}] provider rejected malformed tool call JSON; retrying ({tool_parse_retries}/3)")
+                _emit(on_event, {"type": "retry", "agent": label, "step": step, "attempt": tool_parse_retries})
                 messages.append(
                     {
                         "role": "user",
@@ -118,7 +126,18 @@ async def _run_loop_async(
                 args = _parse_tool_args(call.function.arguments)
                 if verbose:
                     print(f"[step {step}] {name}({args})")
+                _emit(on_event, {"type": "tool_call", "agent": label, "step": step, "tool": name, "arguments": args})
                 result = await call_tool_fn(name, args)
+                _emit(
+                    on_event,
+                    {
+                        "type": "tool_result",
+                        "agent": label,
+                        "step": step,
+                        "tool": name,
+                        "result": str(result)[:2000],
+                    },
+                )
                 if verbose and name == "run_command":
                     first_line = str(result).splitlines()[0] if str(result) else ""
                     print(f"[step {step}] {name} -> {first_line}")
@@ -126,6 +145,7 @@ async def _run_loop_async(
                 result = f"Error: {exc}"
                 if verbose:
                     print(f"[step {step}] {name} -> {result}")
+                _emit(on_event, {"type": "tool_result", "agent": label, "step": step, "tool": name, "result": result})
 
             messages.append(
                 {
@@ -222,6 +242,11 @@ def main() -> None:
     parser.add_argument("--max-steps", type=int, default=10, help="Maximum tool-calling turns.")
     parser.add_argument("--task", default=None, help="Task prompt to run immediately.")
     parser.add_argument(
+        "--workspace-dir",
+        default=str(DEFAULT_WORKSPACE),
+        help="Target project folder (defaults to workspace/).",
+    )
+    parser.add_argument(
         "--sandbox",
         dest="sandbox",
         action="store_true",
@@ -273,6 +298,7 @@ def main() -> None:
                 provider=args.provider,
                 model=args.model,
                 max_steps=args.max_steps,
+                workspace_dir=args.workspace_dir,
                 sandbox=args.sandbox,
                 auto_approve=args.auto_approve,
                 include_rag=not args.no_rag,
@@ -284,6 +310,7 @@ def main() -> None:
             provider=args.provider,
             model=args.model,
             max_steps=args.max_steps,
+            workspace_dir=args.workspace_dir,
             sandbox=args.sandbox,
             auto_approve=args.auto_approve,
         )

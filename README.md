@@ -58,3 +58,26 @@ python -m eval.run_eval --provider groq
 python -m eval.run_eval --provider gemini
 python -m eval.run_eval --provider ollama
 ```
+
+## Phase 3: Standalone PDF RAG (Local-Only)
+
+All PDF parsing, chunking, embeddings (`nomic-embed-text`), and optional Q&A (`llama3.1:8b`) run locally so confidential company documents never leave your machine.
+
+### 1. Create sample PDFs, ingest, and run the 20-question RAG evaluation
+```bash
+python -m eval.eval_rag --setup
+```
+
+### 2. Ingest your own PDFs in `data/pdfs/`
+```bash
+python -m rag.ingest --reset
+```
+
+### 3. Search or ask questions with citations
+```bash
+# Retrieve top chunks with [filename p.N] citations
+python -m rag.retriever "What is the API rate limit?"
+
+# Synthesize a cited answer using local Ollama only
+python -m rag.retriever "What is the API rate limit?" --ask
+```

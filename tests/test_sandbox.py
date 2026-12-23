@@ -38,7 +38,7 @@ class DockerSandboxTests(unittest.TestCase):
         sandbox = DockerSandbox(self.workspace, approval_fn=lambda _: False)
         with patch("tools.sandbox.subprocess.run") as mock_run:
             result = sandbox.run_command("echo hi")
-        self.assertEqual(result, "Command rejected by user.")
+        self.assertIn("Command rejected by user.", result)
         mock_run.assert_not_called()
 
     def test_missing_docker_raises_helpful_error(self) -> None:
@@ -82,9 +82,9 @@ class DockerSandboxTests(unittest.TestCase):
             [s["function"]["name"] for s in with_sandbox.schemas()],
             ["list_files", "read_file", "write_file", "run_command"],
         )
-        self.assertEqual(
-            with_sandbox.execute("run_command", {"command": "echo hi"}),
+        self.assertIn(
             "Command rejected by user.",
+            with_sandbox.execute("run_command", {"command": "echo hi"}),
         )
 
 

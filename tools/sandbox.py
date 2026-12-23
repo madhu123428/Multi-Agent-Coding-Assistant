@@ -66,7 +66,7 @@ class DockerSandbox:
             raise ValueError("Command must not be empty")
 
         if not self.auto_approve and not self._approval_fn(cleaned):
-            return "Command rejected by user."
+            return "Command rejected by user. Do not retry this command; stop or proceed without running it."
 
         if not self.is_docker_available():
             raise RuntimeError(

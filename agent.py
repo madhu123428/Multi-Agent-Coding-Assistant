@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from openai import BadRequestError
 
 from llm.client import PROVIDERS, chat_with_tools, create_client, list_models
+from tools.mcp_client import MCPClientManager, build_default_mcp_specs
 from tools.sandbox import DockerSandbox
 from tools.workspace import DEFAULT_WORKSPACE, WorkspaceToolbox
 
@@ -48,31 +50,33 @@ def _serialize_assistant_message(msg: Any) -> dict[str, Any]:
     return payload
 
 
-def run_agent(
-    task: str,
-    provider: str | None = None,
-    model: str | None = None,
-    max_steps: int = 10,
-    workspace_dir: Path | str = DEFAULT_WORKSPACE,
-    sandbox: bool | None = None,
-    auto_approve: bool = False,
-    verbose: bool = True,
-) -> str:
-    """Execute a task in a bounded tool-calling loop and return the final response."""
-    client, cfg, chosen_model = create_client(provider=provider, model=model)
-    use_sandbox = DockerSandbox.is_docker_available() if sandbox is None else sandbox
-    sandbox_runner = (
-        DockerSandbox(workspace_dir=workspace_dir, auto_approve=auto_approve)
-        if use_sandbox
-        else None
-    )
-    toolbox = WorkspaceToolbox(workspace_dir, sandbox=sandbox_runner)
-    schemas = toolbox.schemas()
+def _is_tool_json_error(exc: BadRequestError) -> bool:
+    err_text = str(exc).lower()
+    return ("tool" in err_text and "json" in err_text) or "tool_use_failed" in err_text
 
+
+def _parse_tool_args(raw_args: str | None) -> dict[str, Any]:
+    args = json.loads(raw_args or "{}")
+    if not isinstance(args, dict):
+        raise ValueError("Tool arguments must be a JSON object")
+    return args
+
+
+async def _run_loop_async(
+    task: str,
+    provider: str | None,
+    model: str | None,
+    schemas: list[dict[str, Any]],
+    call_tool_fn: Callable[[str, dict[str, Any]], Awaitable[str]],
+    max_steps: int,
+    verbose: bool,
+    label: str,
+) -> str:
+    """Shared bounded tool-calling loop used by both direct and MCP execution modes."""
+    client, cfg, chosen_model = create_client(provider=provider, model=model)
     if verbose:
         mode = "local" if cfg.is_local else "free-api"
-        sandbox_label = "docker" if use_sandbox else "disabled"
-        print(f"[agent] provider={cfg.name} ({mode}) model={chosen_model} sandbox={sandbox_label}")
+        print(f"[agent] provider={cfg.name} ({mode}) model={chosen_model} {label}")
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -82,11 +86,9 @@ def run_agent(
     tool_parse_retries = 0
     for step in range(1, max_steps + 1):
         try:
-            msg = chat_with_tools(client, cfg, chosen_model, messages, schemas)
+            msg = await asyncio.to_thread(chat_with_tools, client, cfg, chosen_model, messages, schemas)
         except BadRequestError as exc:
-            err_text = str(exc).lower()
-            is_tool_parse_err = "tool" in err_text and "json" in err_text or "tool_use_failed" in err_text
-            if is_tool_parse_err and tool_parse_retries < 2:
+            if _is_tool_json_error(exc) and tool_parse_retries < 2:
                 tool_parse_retries += 1
                 if verbose:
                     print(f"[step {step}] provider rejected malformed tool call JSON; retrying ({tool_parse_retries}/2)")
@@ -110,14 +112,11 @@ def run_agent(
 
         for call in msg.tool_calls:
             name = call.function.name
-            raw_args = call.function.arguments or "{}"
             try:
-                args = json.loads(raw_args)
-                if not isinstance(args, dict):
-                    raise ValueError("Tool arguments must be a JSON object")
+                args = _parse_tool_args(call.function.arguments)
                 if verbose:
                     print(f"[step {step}] {name}({args})")
-                result = toolbox.execute(name, args)
+                result = await call_tool_fn(name, args)
                 if verbose and name == "run_command":
                     first_line = str(result).splitlines()[0] if str(result) else ""
                     print(f"[step {step}] {name} -> {first_line}")
@@ -137,8 +136,80 @@ def run_agent(
     return f"Stopped: reached max_steps ({max_steps}) without a final answer."
 
 
+def run_agent(
+    task: str,
+    provider: str | None = None,
+    model: str | None = None,
+    max_steps: int = 10,
+    workspace_dir: Path | str = DEFAULT_WORKSPACE,
+    sandbox: bool | None = None,
+    auto_approve: bool = False,
+    verbose: bool = True,
+) -> str:
+    """Execute a task in a bounded tool-calling loop and return the final response."""
+    use_sandbox = DockerSandbox.is_docker_available() if sandbox is None else sandbox
+    sandbox_runner = (
+        DockerSandbox(workspace_dir=workspace_dir, auto_approve=auto_approve)
+        if use_sandbox
+        else None
+    )
+    toolbox = WorkspaceToolbox(workspace_dir, sandbox=sandbox_runner)
+
+    async def _call_local(name: str, args: dict[str, Any]) -> str:
+        return await asyncio.to_thread(toolbox.execute, name, args)
+
+    return asyncio.run(
+        _run_loop_async(
+            task=task,
+            provider=provider,
+            model=model,
+            schemas=toolbox.schemas(),
+            call_tool_fn=_call_local,
+            max_steps=max_steps,
+            verbose=verbose,
+            label=f"sandbox={'docker' if use_sandbox else 'disabled'}",
+        )
+    )
+
+
+async def run_agent_mcp(
+    task: str,
+    provider: str | None = None,
+    model: str | None = None,
+    max_steps: int = 10,
+    workspace_dir: Path | str = DEFAULT_WORKSPACE,
+    sandbox: bool | None = None,
+    auto_approve: bool = False,
+    include_rag: bool = True,
+    verbose: bool = True,
+) -> str:
+    """Execute a task discovering tools dynamically from stdio MCP servers."""
+    use_sandbox = DockerSandbox.is_docker_available() if sandbox is None else sandbox
+    specs = build_default_mcp_specs(
+        workspace_dir=workspace_dir,
+        enable_sandbox=use_sandbox,
+        include_rag=include_rag,
+    )
+    async with MCPClientManager(specs, auto_approve=auto_approve) as mcp_client:
+        schemas = mcp_client.schemas()
+        label = (
+            f"sandbox={'docker' if use_sandbox else 'disabled'} "
+            f"mcp_tools={mcp_client.tool_names()}"
+        )
+        return await _run_loop_async(
+            task=task,
+            provider=provider,
+            model=model,
+            schemas=schemas,
+            call_tool_fn=mcp_client.call_tool,
+            max_steps=max_steps,
+            verbose=verbose,
+            label=label,
+        )
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Single-agent coding assistant (Phase 1-2)")
+    parser = argparse.ArgumentParser(description="Single-agent coding assistant (Phases 1-4)")
     parser.add_argument(
         "--provider",
         choices=sorted(PROVIDERS),
@@ -167,6 +238,16 @@ def main() -> None:
         help="Skip confirmation prompts for sandboxed run_command calls.",
     )
     parser.add_argument(
+        "--mcp",
+        action="store_true",
+        help="Discover and execute tools over stdio MCP servers (workspace + RAG).",
+    )
+    parser.add_argument(
+        "--no-rag",
+        action="store_true",
+        help="When using --mcp, exclude the RAG MCP server.",
+    )
+    parser.add_argument(
         "--list-models",
         action="store_true",
         help="List available model IDs from the selected provider and exit.",
@@ -183,14 +264,27 @@ def main() -> None:
         print("No task provided.")
         return
 
-    answer = run_agent(
-        task=task,
-        provider=args.provider,
-        model=args.model,
-        max_steps=args.max_steps,
-        sandbox=args.sandbox,
-        auto_approve=args.auto_approve,
-    )
+    if args.mcp:
+        answer = asyncio.run(
+            run_agent_mcp(
+                task=task,
+                provider=args.provider,
+                model=args.model,
+                max_steps=args.max_steps,
+                sandbox=args.sandbox,
+                auto_approve=args.auto_approve,
+                include_rag=not args.no_rag,
+            )
+        )
+    else:
+        answer = run_agent(
+            task=task,
+            provider=args.provider,
+            model=args.model,
+            max_steps=args.max_steps,
+            sandbox=args.sandbox,
+            auto_approve=args.auto_approve,
+        )
     print("\n--- Final Answer ---\n" + answer)
 
 

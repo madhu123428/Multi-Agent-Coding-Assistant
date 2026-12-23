@@ -81,3 +81,17 @@ python -m rag.retriever "What is the API rate limit?"
 # Synthesize a cited answer using local Ollama only
 python -m rag.retriever "What is the API rate limit?" --ask
 ```
+
+## Phase 4: MCP Integration (Workspace + RAG Servers)
+
+Tools are exposed over stdio using the official MCP SDK (`mcp>=2.0.0` `MCPServer`) and discovered dynamically by `MCPClientManager`:
+- `mcp_servers/workspace_server.py`: `list_files`, `read_file`, `write_file`, and optional Docker `run_command` (`--sandbox`)
+- `mcp_servers/rag_server.py`: `search_company_docs` and `list_company_docs`
+
+```bash
+# Run the agent using dynamically discovered MCP tools (use --provider ollama for confidential PDFs)
+python agent.py --provider ollama --mcp --no-sandbox --task "Check the rate limit in company docs and write rate_limit_note.txt"
+
+# Or test with Groq + Docker sandbox on non-confidential sample PDFs
+python agent.py --provider groq --mcp --sandbox --auto-approve --task "Check coding standards for testing, write a module + pytest, and run pytest -v."
+```

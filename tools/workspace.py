@@ -4,23 +4,33 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from tools.sandbox import DockerSandbox
 
 DEFAULT_WORKSPACE = Path(__file__).resolve().parent.parent / "workspace"
 MAX_READ_CHARS = 12_000
 
 
 class WorkspaceToolbox:
-    """File inspection and editing tools restricted to a single workspace directory."""
+    """File inspection, editing, and optional sandboxed execution restricted to a workspace."""
 
-    def __init__(self, workspace_dir: Path | str = DEFAULT_WORKSPACE) -> None:
+    def __init__(
+        self,
+        workspace_dir: Path | str = DEFAULT_WORKSPACE,
+        sandbox: DockerSandbox | None = None,
+    ) -> None:
         self.workspace_dir = Path(os.path.realpath(workspace_dir))
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
-        self._handlers = {
+        self._sandbox = sandbox
+        self._handlers: dict[str, Any] = {
             "list_files": self.list_files,
             "read_file": self.read_file,
             "write_file": self.write_file,
         }
+        if sandbox is not None:
+            self._handlers["run_command"] = sandbox.run_command
 
     def _safe_path(self, relative_path: str) -> Path:
         """Resolve a path and verify it stays inside the workspace root."""
@@ -80,10 +90,9 @@ class WorkspaceToolbox:
             raise ValueError(f"Unknown tool: {name}")
         return handler(**arguments)
 
-    @staticmethod
-    def schemas() -> list[dict[str, Any]]:
-        """Return OpenAI-compatible function-calling schemas for these tools."""
-        return [
+    def schemas(self) -> list[dict[str, Any]]:
+        """Return OpenAI-compatible function-calling schemas for enabled tools."""
+        tool_schemas = [
             {
                 "type": "function",
                 "function": {
@@ -139,3 +148,27 @@ class WorkspaceToolbox:
                 },
             },
         ]
+        if self._sandbox is not None:
+            tool_schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "run_command",
+                        "description": (
+                            "Run a shell command inside an isolated Docker sandbox mounted at /workspace "
+                            "(network disabled). Use this to execute Python scripts or pytest."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "command": {
+                                    "type": "string",
+                                    "description": "Shell command to run inside /workspace (e.g. 'pytest -v').",
+                                }
+                            },
+                            "required": ["command"],
+                        },
+                    },
+                }
+            )
+        return tool_schemas

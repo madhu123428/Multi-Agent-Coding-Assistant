@@ -28,7 +28,33 @@ python agent.py --provider groq --task "Create hello.py that prints the first 10
 python agent.py --provider ollama --task "Create hello.py that prints the first 10 fibonacci numbers, then read it back to verify."
 ```
 
-### Offline Tool Tests
+### Offline Tests
 ```bash
 python3 -m unittest discover -s tests -v
+```
+
+## Phase 2: Docker Sandbox & Evaluation
+
+### 1. Start a lightweight container runtime (16GB Mac)
+Use **Colima** (lightest on RAM) or **OrbStack** instead of heavy defaults:
+```bash
+brew install colima docker
+colima start --cpu 2 --memory 2
+docker build -t coding-assistant-sandbox:latest sandbox/
+```
+
+### 2. Run the agent with sandboxed `run_command`
+```bash
+# Prompts for approval before every run_command call (auto-enabled when Docker is installed)
+python agent.py --provider groq --sandbox --task "Write calc.py and test_calc.py, then run pytest -v to verify."
+
+# Skip approval prompts when running trusted local tasks
+python agent.py --provider groq --sandbox --auto-approve --task "Write calc.py and test_calc.py, then run pytest -v."
+```
+
+### 3. Run the Phase 2 evaluation benchmark
+```bash
+python -m eval.run_eval --provider groq
+python -m eval.run_eval --provider gemini
+python -m eval.run_eval --provider ollama
 ```

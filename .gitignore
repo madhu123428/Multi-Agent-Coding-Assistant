@@ -1,5 +1,7 @@
+.DS_Store
 .venv/
 .env
+.eval_tmp/
 __pycache__/
 *.pyc
 .pytest_cache/

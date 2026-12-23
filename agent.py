@@ -71,6 +71,7 @@ async def _run_loop_async(
     max_steps: int,
     verbose: bool,
     label: str,
+    system_prompt: str = SYSTEM_PROMPT,
 ) -> str:
     """Shared bounded tool-calling loop used by both direct and MCP execution modes."""
     client, cfg, chosen_model = create_client(provider=provider, model=model)
@@ -79,7 +80,7 @@ async def _run_loop_async(
         print(f"[agent] provider={cfg.name} ({mode}) model={chosen_model} {label}")
 
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": task},
     ]
 
@@ -88,16 +89,17 @@ async def _run_loop_async(
         try:
             msg = await asyncio.to_thread(chat_with_tools, client, cfg, chosen_model, messages, schemas)
         except BadRequestError as exc:
-            if _is_tool_json_error(exc) and tool_parse_retries < 2:
+            if _is_tool_json_error(exc) and tool_parse_retries < 3:
                 tool_parse_retries += 1
                 if verbose:
-                    print(f"[step {step}] provider rejected malformed tool call JSON; retrying ({tool_parse_retries}/2)")
+                    print(f"[step {step}] provider rejected malformed tool call JSON; retrying ({tool_parse_retries}/3)")
                 messages.append(
                     {
                         "role": "user",
                         "content": (
-                            "Your previous tool call had invalid JSON arguments. "
-                            "Retry with valid JSON arguments, or answer directly without calling a tool."
+                            "Your previous tool call had invalid JSON arguments (often caused by unescaped quotes or "
+                            "newlines in large file content). Keep tool arguments compact with valid JSON escaping, "
+                            "or answer directly without calling a tool."
                         ),
                     }
                 )

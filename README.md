@@ -95,3 +95,15 @@ python agent.py --provider ollama --mcp --no-sandbox --task "Check the rate limi
 # Or test with Groq + Docker sandbox on non-confidential sample PDFs
 python agent.py --provider groq --mcp --sandbox --auto-approve --task "Check coding standards for testing, write a module + pytest, and run pytest -v."
 ```
+
+## Phase 5: Multi-Agent Orchestrator (LangGraph)
+
+`app.py` runs a bounded **Planner → Docs/RAG → Coder → Reviewer** graph over MCP with per-role model selection:
+- **Planner** (`groq` default) → Pydantic `ExecutionPlan`
+- **Docs/RAG** (`ollama` default) → local-only queries over `company-rag` MCP
+- **Coder** (`gemini` default) → file/Docker MCP tools
+- **Reviewer** (`ollama` default) → Pydantic `ReviewVerdict`, looping back to Coder up to `--max-retries`
+
+```bash
+python app.py --sandbox --auto-approve --task "Write rate_limiter.py following our API rate limit policy and add pytest tests."
+```

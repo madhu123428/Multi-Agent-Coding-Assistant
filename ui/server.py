@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import subprocess
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -47,6 +48,19 @@ class SelectWorkspaceRequest(BaseModel):
     """Request payload to switch the active project workspace folder."""
 
     path: str = Field(..., min_length=1)
+
+
+class WriteFileRequest(BaseModel):
+    """Request payload to create or update a file inside the workspace."""
+
+    path: str = Field(..., min_length=1)
+    content: str = ""
+
+
+class RunCommandRequest(BaseModel):
+    """Request payload to run a command inside the workspace Docker sandbox."""
+
+    command: str = Field(..., min_length=1)
 
 
 class ApprovalRequest(BaseModel):
@@ -107,10 +121,10 @@ def _resolve_workspace_dir(raw_path: str) -> Path:
     return resolved
 
 
-def _list_workspace_files(workspace_dir: Path, limit: int = 250) -> list[str]:
-    """Recursively list relative file paths inside the workspace, skipping dependencies/caches."""
+def _scan_workspace(workspace_dir: Path, limit: int = 300) -> tuple[list[str], list[str]]:
+    """Collect relative file and directory paths inside workspace, skipping caches."""
     if not workspace_dir.exists():
-        return []
+        return [], []
     skip_dirs = {
         "__pycache__",
         ".pytest_cache",
@@ -123,16 +137,19 @@ def _list_workspace_files(workspace_dir: Path, limit: int = 250) -> list[str]:
         "build",
     }
     files: list[str] = []
+    dir_paths: list[str] = []
     for root, dirs, filenames in os.walk(workspace_dir):
         dirs[:] = sorted([d for d in dirs if d not in skip_dirs], key=str.lower)
         root_path = Path(root)
+        for d in dirs:
+            dir_paths.append(str((root_path / d).relative_to(workspace_dir)))
         for fname in sorted(filenames, key=str.lower):
             if fname in {".gitkeep", ".DS_Store"}:
                 continue
             files.append(str((root_path / fname).relative_to(workspace_dir)))
             if len(files) >= limit:
-                return files
-    return files
+                return files, dir_paths
+    return files, dir_paths
 
 
 def create_app(
@@ -279,10 +296,12 @@ def create_app(
     @app.get("/api/workspace")
     async def list_workspace() -> dict[str, Any]:
         current = state["workspace"]
+        files, dirs = _scan_workspace(current)
         return {
             "workspace_dir": str(current),
             "default_workspace": str(ws_root),
-            "files": _list_workspace_files(current),
+            "files": files,
+            "dirs": dirs,
         }
 
     @app.post("/api/workspace/select")
@@ -292,9 +311,11 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         state["workspace"] = chosen
+        files, dirs = _scan_workspace(chosen)
         return {
             "workspace_dir": str(chosen),
-            "files": _list_workspace_files(chosen),
+            "files": files,
+            "dirs": dirs,
         }
 
     @app.get("/api/workspace/dirs")
@@ -321,6 +342,76 @@ def create_app(
         except (FileNotFoundError, IsADirectoryError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"path": path, "content": content}
+
+    @app.put("/api/workspace/file")
+    async def write_workspace_file(body: WriteFileRequest) -> dict[str, str]:
+        toolbox = WorkspaceToolbox(state["workspace"])
+        try:
+            message = toolbox.write_file(body.path, body.content)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"path": body.path, "message": message}
+
+    @app.delete("/api/workspace/file")
+    async def delete_workspace_file(path: str = Query(..., min_length=1)) -> dict[str, str]:
+        toolbox = WorkspaceToolbox(state["workspace"])
+        try:
+            target = toolbox._safe_path(path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if target == toolbox.workspace_dir:
+            raise HTTPException(status_code=400, detail="Cannot delete workspace root")
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"File does not exist: {path}")
+        if not target.is_file():
+            raise HTTPException(status_code=400, detail=f"Path is not a file: {path}")
+        target.unlink()
+        return {"deleted": path}
+
+    @app.post("/api/workspace/run")
+    async def run_workspace_command(body: RunCommandRequest) -> dict[str, str]:
+        sandbox = DockerSandbox(workspace_dir=state["workspace"], auto_approve=True)
+        try:
+            output = await asyncio.to_thread(sandbox.run_command, body.command)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"output": output}
+
+    @app.get("/api/workspace/diff")
+    async def workspace_git_diff() -> dict[str, Any]:
+        ws = state["workspace"]
+
+        def _read_git() -> dict[str, Any]:
+            check = subprocess.run(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if check.returncode != 0:
+                return {"is_git": False, "status": "", "diff": "Active workspace is not a Git repository."}
+            status = subprocess.run(
+                ["git", "status", "-sb"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            diff = subprocess.run(
+                ["git", "diff"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+            if len(diff) > 16_000:
+                diff = diff[:16_000] + "\n... [truncated]"
+            return {"is_git": True, "status": status, "diff": diff or "(no unstaged changes)"}
+
+        return await asyncio.to_thread(_read_git)
 
     @app.get("/api/pdfs")
     async def list_pdfs() -> dict[str, list[dict[str, Any]]]:

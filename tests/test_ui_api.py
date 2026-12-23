@@ -81,6 +81,40 @@ class UIApiTests(unittest.TestCase):
         names = [d["name"] for d in dirs.json()["dirs"]]
         self.assertIn("external_project", names)
 
+    def test_ide_file_write_delete_run_and_diff(self) -> None:
+        bad_write = self.client.put("/api/workspace/file", json={"path": "../escape.py", "content": "x"})
+        self.assertEqual(bad_write.status_code, 400)
+
+        written = self.client.put(
+            "/api/workspace/file",
+            json={"path": "nested/mod.py", "content": "def val():\n    return 7\n"},
+        )
+        self.assertEqual(written.status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/workspace/file", params={"path": "nested/mod.py"}).json()["content"],
+            "def val():\n    return 7\n",
+        )
+
+        with patch("ui.server.DockerSandbox.run_command", return_value="exit_code=0\nok"):
+            ran = self.client.post("/api/workspace/run", json={"command": "pytest -v"})
+        self.assertEqual(ran.status_code, 200)
+        self.assertEqual(ran.json()["output"], "exit_code=0\nok")
+
+        diff_non_git = self.client.get("/api/workspace/diff")
+        self.assertEqual(diff_non_git.status_code, 200)
+        self.assertFalse(diff_non_git.json()["is_git"])
+
+        self.assertEqual(
+            self.client.delete("/api/workspace/file", params={"path": "../escape.py"}).status_code,
+            400,
+        )
+        deleted = self.client.delete("/api/workspace/file", params={"path": "nested/mod.py"})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(
+            self.client.delete("/api/workspace/file", params={"path": "nested/mod.py"}).status_code,
+            404,
+        )
+
     def test_pdf_upload_validation_and_ingest(self) -> None:
         bad = self.client.post(
             "/api/pdfs/upload",
